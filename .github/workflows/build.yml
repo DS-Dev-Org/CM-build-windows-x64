@@ -1,0 +1,56 @@
+name: CM windows-x64 构建
+run-name: CM windows-x64 ${{ inputs.source_sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha: {required: true, type: string}
+      platform: {required: true, type: string}
+      cache_write: {default: false, type: boolean}
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: inputs.platform == 'windows-x64'
+    runs-on: windows-2025
+    cache-mode: ${{ inputs.cache_write && 'write' || 'read' }}
+    timeout-minutes: 100
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          repository: DS-Dev-Org/CM
+          ref: ${{ inputs.source_sha }}
+          persist-credentials: false
+      - name: 准备工具链和上游
+        env:
+          CM_EXPECTED_SHA: ${{ inputs.source_sha }}
+        run: |
+          [[ "$CM_EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$CM_EXPECTED_SHA" ]]
+          bash xtask/src/ci/setup.sh x86_64-pc-windows-msvc cargo xtask ci prepare windows-x64
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.21.0
+          disable_annotations: true
+      - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: target/ci-sccache
+          key: sccache-v1-${{ hashFiles('rust-toolchain.toml', 'upstream.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sccache-v1-${{ hashFiles('rust-toolchain.toml', 'upstream.toml') }}-
+      - name: 构建、测试与打包
+        env:
+          CM_CI_PREPARED: windows-x64
+          GH_TOKEN: ${{ github.token }}
+          RUSTC_WRAPPER: sccache
+          SCCACHE_DIR: ${{ github.workspace }}/target/ci-sccache
+          SCCACHE_CACHE_SIZE: 4G
+        run: cargo xtask ci windows-x64
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cm-windows-x64
+          path: target/ci-output/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
