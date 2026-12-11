@@ -28,6 +28,7 @@ jobs:
         env:
           CM_EXPECTED_SHA: ${{ inputs.source_sha }}
         run: |
+          git config --global --add safe.directory "$(pwd -P)"
           [[ "$CM_EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$CM_EXPECTED_SHA" ]]
           bash xtask/src/ci/setup.sh x86_64-pc-windows-msvc cargo xtask ci prepare windows-x64
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
