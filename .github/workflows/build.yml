@@ -1,62 +1,113 @@
-name: CM windows-x64 构建
-run-name: CM windows-x64 ${{ inputs.source_sha }}
+name: CM windows-x64 sccache
+run-name: CM windows-x64 ${{ fromJSON(inputs.plan).sha }}
 
 on:
   workflow_dispatch:
     inputs:
-      source_sha: {required: true, type: string}
-      platform: {required: true, type: string}
-      cache_write: {default: false, type: boolean}
+      plan: {required: true, type: string}
+
 permissions:
   contents: read
+  actions: write
 
 jobs:
   build:
-    if: inputs.platform == 'windows-x64'
+    if: fromJSON(inputs.plan).schema == 1 && fromJSON(inputs.plan).platform == 'windows-x64' && fromJSON(inputs.plan).pipeline == 'sccache'
     runs-on: windows-2025
     timeout-minutes: 100
     defaults:
       run:
         shell: bash
+        working-directory: cm
+    env:
+      CM_PLAN: ${{ inputs.plan }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        id: checkout
         with:
           repository: DS-Dev-Org/CM
-          ref: ${{ inputs.source_sha }}
+          ref: ${{ fromJSON(inputs.plan).sha }}
+          path: cm
           persist-credentials: false
-      - name: 准备工具链和上游
+      - name: 核对源码提交
         env:
-          CM_EXPECTED_SHA: ${{ inputs.source_sha }}
+          CM_EXPECTED_SHA: ${{ fromJSON(inputs.plan).sha }}
         run: |
           git config --global --add safe.directory "$(pwd -P)"
           [[ "$CM_EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$CM_EXPECTED_SHA" ]]
-          bash xtask/src/ci/setup.sh x86_64-pc-windows-msvc cargo xtask ci prepare windows-x64
-      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
-        with:
-          version: v0.21.0
-          disable_annotations: true
       - uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
-        id: sccache-cache
+        name: 恢复依赖
+        id: restore-deps
+        continue-on-error: true
         with:
-          path: target/ci-sccache
-          key: sccache-v1-${{ hashFiles('rust-toolchain.toml', 'upstream.toml') }}-${{ github.run_id }}-${{ github.run_attempt }}
-          restore-keys: sccache-v1-${{ hashFiles('rust-toolchain.toml', 'upstream.toml') }}-
-      - name: 构建、测试与打包
+          path: ${{ fromJSON(inputs.plan).cache.deps.paths }}
+          key: ${{ fromJSON(inputs.plan).cache.deps.key }}
+          restore-keys: ${{ fromJSON(inputs.plan).cache.deps.restore_keys }}
+      - uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        name: 恢复 sccache 快照
+        id: restore-sccache
+        continue-on-error: true
+        with:
+          path: ${{ fromJSON(inputs.plan).cache.sccache.dir }}
+          key: ${{ fromJSON(inputs.plan).cache.sccache.key_prefix }}${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: ${{ fromJSON(inputs.plan).cache.sccache.restore_keys }}
+      - name: 准备并编译
+        id: compile
         env:
-          CM_CI_PREPARED: windows-x64
           GH_TOKEN: ${{ github.token }}
-          RUSTC_WRAPPER: sccache
-          SCCACHE_DIR: ${{ github.workspace }}/target/ci-sccache
-          SCCACHE_CACHE_SIZE: 4G
-        run: cargo xtask ci windows-x64
+          SCCACHE_CACHE_SIZE: ${{ fromJSON(inputs.plan).cache.sccache.size }}
+        run: bash xtask/src/ci/setup.sh x86_64-pc-windows-msvc cargo xtask ci windows-x64 --stage setup,compile --cache sccache
       - uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
-        if: inputs.cache_write && steps.sccache-cache.outputs.cache-hit != 'true'
+        name: 保存 sccache 快照
+        id: save-sccache
+        if: ${{ !cancelled() && fromJSON(inputs.plan).cache.write && steps.restore-sccache.outputs.cache-hit != 'true' && (steps.compile.outcome == 'success' || steps.restore-sccache.outputs.cache-matched-key != '') }}
+        continue-on-error: true
         with:
-          path: target/ci-sccache
-          key: ${{ steps.sccache-cache.outputs.cache-primary-key }}
+          path: ${{ fromJSON(inputs.plan).cache.sccache.dir }}
+          key: ${{ fromJSON(inputs.plan).cache.sccache.key_prefix }}${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        name: 保存依赖
+        id: save-deps
+        if: ${{ !cancelled() && fromJSON(inputs.plan).cache.write && steps.compile.outcome == 'success' && steps.restore-deps.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        with:
+          path: ${{ fromJSON(inputs.plan).cache.deps.paths }}
+          key: ${{ fromJSON(inputs.plan).cache.deps.key }}
+      - name: 修剪旧快照
+        if: ${{ !cancelled() && steps.save-sccache.outcome == 'success' }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cargo xtask ci cache prune --this-run
+      - name: 执行测试
+        id: test
+        if: steps.compile.outcome == 'success' && contains(fromJSON(inputs.plan).stages, 'test')
+        run: cargo xtask ci windows-x64 --stage test --cache sccache
+      - name: 打包
+        id: package
+        if: steps.test.outcome == 'success' && contains(fromJSON(inputs.plan).stages, 'package')
+        run: cargo xtask ci windows-x64 --stage package --cache sccache
+      - name: 写入缓存报告
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CM_DEPS_KEY: ${{ fromJSON(inputs.plan).cache.deps.key }}
+          CM_DEPS_MATCHED: ${{ steps.restore-deps.outputs.cache-matched-key }}
+          CM_DEPS_SAVE: ${{ steps.save-deps.outcome }}
+          CM_SCCACHE_MATCHED: ${{ steps.restore-sccache.outputs.cache-matched-key }}
+          CM_SCCACHE_SAVE: ${{ steps.save-sccache.outcome }}
+        run: bash xtask/src/ci/setup.sh x86_64-pc-windows-msvc cargo xtask ci windows-x64 --stage report --cache sccache
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        with:
+          name: cache-report
+          path: cm/target/cache-report.json
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.package.outcome == 'success' }}
         with:
           name: cm-windows-x64
-          path: target/ci-output/*.tar.gz
+          path: cm/target/ci-output/*.tar.gz
           if-no-files-found: error
           retention-days: 14
