@@ -40,6 +40,43 @@ jobs:
         run: |
           git config --global --add safe.directory "$(pwd -P)"
           [[ "$CM_EXPECTED_SHA" =~ ^[0-9a-f]{40}$ && "$(git rev-parse HEAD)" == "$CM_EXPECTED_SHA" ]]
+          #!/bin/sh
+          # 仅供首次 Cargo 启动前使用。每个 runner、容器和干净作者环境独立取值。
+          unset CARGO_BUILD_JOBS
+          case "$(uname -s)" in
+            Linux)
+              cm_source=nproc
+              cm_count=$(nproc 2>/dev/null || true)
+              ;;
+            Darwin)
+              cm_source=hw.logicalcpu
+              cm_count=$(sysctl -n hw.logicalcpu 2>/dev/null || true)
+              ;;
+            MINGW*|MSYS*|CYGWIN*)
+              cm_source=Environment.ProcessorCount
+              cm_count=$(pwsh -NoLogo -NoProfile -NonInteractive -Command '[System.Environment]::ProcessorCount' 2>/dev/null | tr -d '\r')
+              ;;
+            *)
+              cm_source=unavailable
+              cm_count=
+              ;;
+          esac
+          case "$cm_count" in
+            ''|0*|*[!0-9]*)
+              echo "CM bootstrap cpu_source=$cm_source probe_failed=true jobs=default" >&2
+              ;;
+            *)
+              export CARGO_BUILD_JOBS="$cm_count"
+              echo "CM bootstrap cpu_source=$cm_source logical_cpu=$cm_count jobs=$CARGO_BUILD_JOBS"
+              if [ -n "${GITHUB_ENV:-}" ]; then
+                printf 'CARGO_BUILD_JOBS=%s\n' "$CARGO_BUILD_JOBS" >> "$GITHUB_ENV"
+              fi
+              ;;
+          esac
+          if [ "${1:-}" = '--' ]; then
+            shift
+            exec "$@"
+          fi
       - uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         name: 恢复依赖
         id: restore-deps
@@ -62,10 +99,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           SCCACHE_CACHE_SIZE: ${{ fromJSON(inputs.plan).cache.sccache.size }}
         run: bash xtask/src/ci/setup.sh x86_64-pc-windows-msvc cargo xtask ci windows-x64 --stage setup,compile --cache sccache
+      - name: 核验本库预留与编译清单
+        id: admit
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && fromJSON(inputs.plan).storage != null }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CM_DEPS_MATCHED: ${{ steps.restore-deps.outputs.cache-matched-key }}
+          CM_SCCACHE_MATCHED: ${{ steps.restore-sccache.outputs.cache-matched-key }}
+        run: cargo xtask ci cache admit
       - uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         name: 保存 sccache 快照
         id: save-sccache
-        if: ${{ !cancelled() && fromJSON(inputs.plan).cache.write && steps.restore-sccache.outputs.cache-hit != 'true' && (steps.compile.outcome == 'success' || steps.restore-sccache.outputs.cache-matched-key != '') }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && steps.admit.outcome == 'success' && steps.admit.outputs.sccache == 'true' }}
         continue-on-error: true
         with:
           path: ${{ fromJSON(inputs.plan).cache.sccache.dir }}
@@ -73,7 +118,7 @@ jobs:
       - uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         name: 保存依赖
         id: save-deps
-        if: ${{ !cancelled() && fromJSON(inputs.plan).cache.write && steps.compile.outcome == 'success' && steps.restore-deps.outputs.cache-hit != 'true' }}
+        if: ${{ !cancelled() && steps.compile.outcome == 'success' && steps.admit.outcome == 'success' && steps.admit.outputs.deps == 'true' }}
         continue-on-error: true
         with:
           path: ${{ fromJSON(inputs.plan).cache.deps.paths }}
@@ -102,6 +147,22 @@ jobs:
           CM_SCCACHE_MATCHED: ${{ steps.restore-sccache.outputs.cache-matched-key }}
           CM_SCCACHE_SAVE: ${{ steps.save-sccache.outcome }}
         run: bash xtask/src/ci/setup.sh x86_64-pc-windows-msvc cargo xtask ci windows-x64 --stage report --cache sccache
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && vars.CM_PERF_DETAIL == format('{0}-{1}', github.repository_id, fromJSON(inputs.plan).source.sha || fromJSON(inputs.plan).sha) }}
+        continue-on-error: true
+        with:
+          name: cm-timings-worker-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cm/target/ci-timings/compile-*.json
+          retention-days: 14
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && vars.CM_PERF_DETAIL == format('{0}-{1}', github.repository_id, fromJSON(inputs.plan).source.sha || fromJSON(inputs.plan).sha) }}
+        continue-on-error: true
+        with:
+          name: cm-diagnostic-worker-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cm/target/ci-performance/diagnostic.json
+          retention-days: 7
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         with:
@@ -133,7 +194,6 @@ jobs:
     env:
       CM_PLAN: ${{ inputs.plan }}
       CM_TEST_COLD: ${{ fromJSON(inputs.plan).reuse == 'cold' }}
-      CARGO_BUILD_JOBS: "4"
       CM_CI_DOCKER_MEMORY: 16g
     steps:
       - name: 核对计划和固定入口
@@ -346,7 +406,7 @@ jobs:
                   fields(p, "schema purpose source dispatch worker platform pipeline environment toolchain "
                         "sccache_version stages suites reuse cache mbx line", "root")
               require(type(p["schema"]) is int and p["schema"] in (2,3), "schema")
-              fixed = json.loads(r'''{"dir":"cm/target/ci-sccache","environment":{"container":null,"host":"x86_64-pc-windows-msvc","runner":"windows-2025","target":"x86_64-pc-windows-msvc"},"generation":"g1","paths":"C:/cmc/registry/index\nC:/cmc/registry/cache\nC:/cmc/git/db\ncm/target-xtask","pipeline":"standard","platform":"windows-x64","repository":"DS-Dev-Org/CM-build-windows-x64","sccache_version":"0.21.0","size":"1536M","source":"DS-Dev-Org/CM"}''')
+              fixed = json.loads(r'''{"dir":"cm/target/ci-sccache","environment":{"container":null,"host":"x86_64-pc-windows-msvc","runner":"windows-2025","target":"x86_64-pc-windows-msvc"},"full":["cli","extensions","model-io"],"generation":"g1","paths":"C:/cmc/registry/index\nC:/cmc/registry/cache\nC:/cmc/git/db\ncm/target-xtask","pipeline":"standard","platform":"windows-x64","repository":"DS-Dev-Org/CM-build-windows-x64","sccache_version":"0.21.0","size":"1536M","source":"DS-Dev-Org/CM"}''')
               for k in ("platform", "pipeline", "environment", "sccache_version"):
                   require(p[k] == fixed[k], k)
               require(env["GITHUB_REPOSITORY"] == fixed["repository"], "repository")
@@ -367,7 +427,10 @@ jobs:
               require(split and purpose == "push" and mode == "auto" and src["sha"] == ctl["sha"], "purpose")
               require(mode in ("auto", "retest", "rebuild", "clean", "cold"), "reuse")
               require(purpose != "mbx-upgrade" or p["pipeline"] == "mbx", "purpose.pipeline")
-              require(mode not in ("auto","retest") or (p["pipeline"] == "standard" and purpose != "compare"), "reuse")
+              if purpose in ("compare", "mbx-upgrade"):
+                  require(not split and mode in ("rebuild", "cold")
+                          and stages == ["setup", "compile", "test", "smoke", "report"]
+                          and suites == fixed["full"], "forced execution")
               line = "main"
               if purpose == "pr":
                   require(type(src["pr"]) is int and src["pr"] > 0 and sha(src["base_sha"])
@@ -594,6 +657,11 @@ jobs:
               deps = mode != "cold"
               compiler = mode in ("auto","retest", "rebuild")
               reason = "allowed" if compiler else "dependencies only" if deps else "cold start"
+              if plan.get("schema") == 3 and plan["role"] == "accept":
+                  # contract 已逐一核对完整的程序清单。验收入口不能自行补编。
+                  compiler = False
+                  if deps:
+                      reason = "verified program set"
               if deps:
                   try:
                       lookup("caches?per_page=1")
@@ -729,6 +797,10 @@ jobs:
                       canonical = json.dumps(previous,sort_keys=True,separators=(",",":")).encode()
                       require(hashlib.sha256(canonical).hexdigest() == ref["plan"]
                               and previous["platform"] == plan["platform"] and previous["pipeline"] == plan["pipeline"]
+                              and previous["worker"]["repository"] == plan["worker"]["repository"]
+                              and previous["worker"]["path"] == plan["worker"]["path"]
+                              and previous["worker"]["branch"] == ref["branch"]
+                              and previous["source"]["repository"] == plan["source"]["repository"]
                               and previous["worker"]["sha256"] == ref["template"] and previous["worker"]["sha"] == ref["worker"]
                               and previous["source"]["sha"] == ref["source"], "production.plan")
                       if previous["schema"] == 3:
@@ -847,9 +919,21 @@ jobs:
                       and row["path"]==plan["worker"]["path"] and row["run_attempt"]==1,"production.generation")
 
 
+          def cold_paths(plan, env, workspace, cargo_home):
+              require(env.get("CM_TEST_COLD") == "true" and plan["reuse"] == "cold", "cold.mode")
+              for name, folder in (("checkout",workspace), ("cargo",cargo_home)):
+                  require(not folder.is_symlink() and (not folder.exists() or
+                          folder.is_dir() and not any(folder.iterdir())), "cold." + name)
+              return dict(checkout="empty", cargo="empty", backend="local", restore=False)
+
+
           if __name__ == "__main__":
               plan = verify(os.environ["CM_PLAN"], os.environ, registered)
               row = {"plan": plan, "run": os.environ["GITHUB_RUN_ID"], "attempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+              if plan.get("reuse") == "cold":
+                  home = (Path("C:/cmc-cold") if os.environ["RUNNER_OS"] == "Windows" else
+                          Path(os.environ["RUNNER_TEMP"]) / "cm-cold-cargo")
+                  row["isolation"] = cold_paths(plan,os.environ,Path("cm"),home)
               Path("route.json").write_text(json.dumps(row), encoding="utf-8")
               if plan["purpose"] != "protocol":
                   if plan.get("role")=="produce":
@@ -882,6 +966,43 @@ jobs:
         run: |
           git config --global --add safe.directory "$(pwd -P)"
           [[ "$(git rev-parse HEAD)" == "$CM_EXPECTED_SHA" ]]
+          #!/bin/sh
+          # 仅供首次 Cargo 启动前使用。每个 runner、容器和干净作者环境独立取值。
+          unset CARGO_BUILD_JOBS
+          case "$(uname -s)" in
+            Linux)
+              cm_source=nproc
+              cm_count=$(nproc 2>/dev/null || true)
+              ;;
+            Darwin)
+              cm_source=hw.logicalcpu
+              cm_count=$(sysctl -n hw.logicalcpu 2>/dev/null || true)
+              ;;
+            MINGW*|MSYS*|CYGWIN*)
+              cm_source=Environment.ProcessorCount
+              cm_count=$(pwsh -NoLogo -NoProfile -NonInteractive -Command '[System.Environment]::ProcessorCount' 2>/dev/null | tr -d '\r')
+              ;;
+            *)
+              cm_source=unavailable
+              cm_count=
+              ;;
+          esac
+          case "$cm_count" in
+            ''|0*|*[!0-9]*)
+              echo "CM bootstrap cpu_source=$cm_source probe_failed=true jobs=default" >&2
+              ;;
+            *)
+              export CARGO_BUILD_JOBS="$cm_count"
+              echo "CM bootstrap cpu_source=$cm_source logical_cpu=$cm_count jobs=$CARGO_BUILD_JOBS"
+              if [ -n "${GITHUB_ENV:-}" ]; then
+                printf 'CARGO_BUILD_JOBS=%s\n' "$CARGO_BUILD_JOBS" >> "$GITHUB_ENV"
+              fi
+              ;;
+          esac
+          if [ "${1:-}" = '--' ]; then
+            shift
+            exec "$@"
+          fi
       - uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
         id: restore-deps
         if: steps.checkout.outcome == 'success' && steps.guard.outputs.deps == 'true'
@@ -1172,6 +1293,29 @@ jobs:
           CM_SCCACHE_MATCHED: ${{ steps.restore-sccache.outputs.cache-matched-key }}
         run: bash xtask/src/ci/setup.sh x86_64-pc-windows-msvc cargo xtask ci windows-x64 --stage report --cache sccache
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && vars.CM_PERF_DETAIL == format('{0}-{1}', github.repository_id, fromJSON(inputs.plan).source.sha || fromJSON(inputs.plan).sha) }}
+        continue-on-error: true
+        with:
+          name: cm-timings-worker-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cm/target/ci-timings/compile-*.json
+          retention-days: 14
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
+        with:
+          name: cm-performance-worker-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cm/target/ci-performance/summary.json
+          retention-days: 90
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' && vars.CM_PERF_DETAIL == format('{0}-{1}', github.repository_id, fromJSON(inputs.plan).source.sha || fromJSON(inputs.plan).sha) }}
+        continue-on-error: true
+        with:
+          name: cm-diagnostic-worker-${{ github.run_id }}-${{ github.run_attempt }}
+          path: cm/target/ci-performance/diagnostic.json
+          retention-days: 7
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         with:
           name: cm-test-report-${{ github.run_id }}-${{ github.run_attempt }}
@@ -1194,11 +1338,12 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /Cargo.toml
             /LICENSE-APACHE
             /LICENSE-MIT
             /LICENSE-MPL
             /NOTICE
-      - name: 核验原始执行并交付当前提交
+      - name: 核验原始执行与打包清单
         shell: bash
         env:
           CM_PLAN: ${{ inputs.plan }}
@@ -1408,7 +1553,7 @@ jobs:
                   fields(p, "schema purpose source dispatch worker platform pipeline environment toolchain "
                         "sccache_version stages suites reuse cache mbx line", "root")
               require(type(p["schema"]) is int and p["schema"] in (2,3), "schema")
-              fixed = json.loads(r'''{"dir":"cm/target/ci-sccache","environment":{"container":null,"host":"x86_64-pc-windows-msvc","runner":"windows-2025","target":"x86_64-pc-windows-msvc"},"generation":"g1","paths":"C:/cmc/registry/index\nC:/cmc/registry/cache\nC:/cmc/git/db\ncm/target-xtask","pipeline":"standard","platform":"windows-x64","repository":"DS-Dev-Org/CM-build-windows-x64","sccache_version":"0.21.0","size":"1536M","source":"DS-Dev-Org/CM"}''')
+              fixed = json.loads(r'''{"dir":"cm/target/ci-sccache","environment":{"container":null,"host":"x86_64-pc-windows-msvc","runner":"windows-2025","target":"x86_64-pc-windows-msvc"},"full":["cli","extensions","model-io"],"generation":"g1","paths":"C:/cmc/registry/index\nC:/cmc/registry/cache\nC:/cmc/git/db\ncm/target-xtask","pipeline":"standard","platform":"windows-x64","repository":"DS-Dev-Org/CM-build-windows-x64","sccache_version":"0.21.0","size":"1536M","source":"DS-Dev-Org/CM"}''')
               for k in ("platform", "pipeline", "environment", "sccache_version"):
                   require(p[k] == fixed[k], k)
               require(env["GITHUB_REPOSITORY"] == fixed["repository"], "repository")
@@ -1429,7 +1574,10 @@ jobs:
               require(split and purpose == "push" and mode == "auto" and src["sha"] == ctl["sha"], "purpose")
               require(mode in ("auto", "retest", "rebuild", "clean", "cold"), "reuse")
               require(purpose != "mbx-upgrade" or p["pipeline"] == "mbx", "purpose.pipeline")
-              require(mode not in ("auto","retest") or (p["pipeline"] == "standard" and purpose != "compare"), "reuse")
+              if purpose in ("compare", "mbx-upgrade"):
+                  require(not split and mode in ("rebuild", "cold")
+                          and stages == ["setup", "compile", "test", "smoke", "report"]
+                          and suites == fixed["full"], "forced execution")
               line = "main"
               if purpose == "pr":
                   require(type(src["pr"]) is int and src["pr"] > 0 and sha(src["base_sha"])
@@ -1656,6 +1804,11 @@ jobs:
               deps = mode != "cold"
               compiler = mode in ("auto","retest", "rebuild")
               reason = "allowed" if compiler else "dependencies only" if deps else "cold start"
+              if plan.get("schema") == 3 and plan["role"] == "accept":
+                  # contract 已逐一核对完整的程序清单。验收入口不能自行补编。
+                  compiler = False
+                  if deps:
+                      reason = "verified program set"
               if deps:
                   try:
                       lookup("caches?per_page=1")
@@ -1791,6 +1944,10 @@ jobs:
                       canonical = json.dumps(previous,sort_keys=True,separators=(",",":")).encode()
                       require(hashlib.sha256(canonical).hexdigest() == ref["plan"]
                               and previous["platform"] == plan["platform"] and previous["pipeline"] == plan["pipeline"]
+                              and previous["worker"]["repository"] == plan["worker"]["repository"]
+                              and previous["worker"]["path"] == plan["worker"]["path"]
+                              and previous["worker"]["branch"] == ref["branch"]
+                              and previous["source"]["repository"] == plan["source"]["repository"]
                               and previous["worker"]["sha256"] == ref["template"] and previous["worker"]["sha"] == ref["worker"]
                               and previous["source"]["sha"] == ref["source"], "production.plan")
                       if previous["schema"] == 3:
@@ -1907,16 +2064,55 @@ jobs:
               row,=[r for r in found if r["id"]==current]
               require(row["display_title"]==expected and row["head_sha"]==env["GITHUB_SHA"]
                       and row["path"]==plan["worker"]["path"] and row["run_attempt"]==1,"production.generation")
-          """只允许普通 main 的标准推送交付当前提交，打包入口不启动恢复的程序。"""
 
+
+          def cold_paths(plan, env, workspace, cargo_home):
+              require(env.get("CM_TEST_COLD") == "true" and plan["reuse"] == "cold", "cold.mode")
+              for name, folder in (("checkout",workspace), ("cargo",cargo_home)):
+                  require(not folder.is_symlink() and (not folder.exists() or
+                          folder.is_dir() and not any(folder.iterdir())), "cold." + name)
+              return dict(checkout="empty", cargo="empty", backend="local", restore=False)
+          """标准推送交付当前提交。实验只保留内容清单与回执。两路均不启动恢复的程序。"""
+
+          from contextlib import contextmanager
+          import gzip
           import hashlib
           import json
           import re
           import tarfile
+          import tomllib
           from datetime import datetime, timezone
           from pathlib import Path
 
           DOCUMENTS = ("LICENSE-APACHE", "LICENSE-MIT", "LICENSE-MPL", "NOTICE")
+
+
+          def experiment(checkout, platform, host, recipe):
+              """当前配方不嵌入 Git SHA。Host 内嵌信息的变化已体现在文件摘要中。"""
+              documents = {}
+              for name in DOCUMENTS:
+                  path = checkout / name
+                  if path.is_symlink() or not path.is_file():
+                      raise ValueError("实验包输入路径不符")
+                  documents[name] = hashlib.sha256(path.read_bytes()).hexdigest()
+              version = tomllib.loads((checkout / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
+              return dict(purpose="verification-only", platform=platform, version=version, recipe=recipe,
+                          host=host, documents=documents, embedded={})
+
+
+          def index(plan):
+              if plan["pipeline"] == "standard":
+                  return "packages", identity({k:v for k,v in plan.items() if k not in ("dispatch", "request")})
+              if plan["pipeline"] == "mbx":
+                  return "experiments", identity([plan["worker"]["repository"], plan["scope"], plan["experiment"]])
+              raise ValueError("未知的打包流水线")
+
+
+          def policy(plan):
+              pipeline, platform = plan["pipeline"], plan["platform"]
+              repo = f"DS-Dev-Org/CM-build-{platform}" + ("-mbx" if pipeline == "mbx" else "")
+              return dict(source="DS-Dev-Org/CM", platform=platform, repository=repo, pipeline=pipeline,
+                          recipe=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())
 
 
           def identity(value):
@@ -1941,17 +2137,27 @@ jobs:
                   and plan["purpose"] == "push"
                   and plan["reuse"] == "auto"
                   and plan["line"] == "main"
-                  and plan["pipeline"] == "standard"
+                  and plan["pipeline"] == fixed.get("pipeline", "standard")
                   and not plan["suites"]
                   and plan["carry"] is None
                   and plan["cache"]["write"] is False
-                  and plan["mbx"] is None
               )
               base = dict(plan)
+              if plan["pipeline"] == "mbx":
+                  meta = base.pop("experiment")
+                  ensure(plan["worker"]["repository"].endswith("-mbx") and plan["sccache_version"] is None
+                         and isinstance(plan["mbx"], dict) and re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", plan["mbx"]["version"])
+                         and set(meta) == {"purpose","platform","version","recipe","host","documents","embedded"}
+                         and meta["purpose"] == "verification-only" and meta["platform"] == plan["platform"]
+                         and meta["host"] == plan["origins"][0]["programs"]["host"]["sha256"]
+                         and meta["recipe"] == fixed["recipe"] and meta["version"] and meta["embedded"] == {}
+                         and set(meta["documents"]) == set(DOCUMENTS)
+                         and all(re.fullmatch("[a-f0-9]{64}", h) for h in [meta["recipe"], *meta["documents"].values()]))
+              else:
+                  ensure(plan["pipeline"] == "standard" and plan["mbx"] is None
+                         and not plan["worker"]["repository"].endswith("-mbx"))
               proof = base.pop("evidence")
-              ensure(
-                  identity({k: v for k, v in base.items() if k != "request"} | {"evidence": proof}) == plan["request"]
-              )
+              ensure(identity({k:v for k,v in plan.items() if k != "request"}) == plan["request"])
               # 交付计划额外要求闭合的执行范围。恢复部分复用同一严格的第三版来源检查。
               contract(dict(base, stages=["setup", "compile", "test", "report"]))
               src = plan["source"]
@@ -2029,6 +2235,17 @@ jobs:
                       raise ValueError("原始验收报告已失效")
 
 
+          @contextmanager
+          def archive(out, trial):
+              if not trial:
+                  with tarfile.open(out, "x:gz") as tar:
+                      yield tar
+                  return
+              with out.open("xb") as raw, gzip.GzipFile(filename="", fileobj=raw, mode="wb", mtime=0) as compressed, \
+                      tarfile.open(fileobj=compressed, mode="w") as tar:
+                  yield tar
+
+
           def package(plan, checkout, verified, output, run, attempt):
               (origin,) = plan["origins"]
               host = verified / str(origin["id"]) / "host.bin"
@@ -2038,11 +2255,14 @@ jobs:
               with host.open("rb") as handle:
                   if hashlib.file_digest(handle, "sha256").hexdigest() != metadata["sha256"]:
                       raise ValueError("Host 摘要不同")
-              output.mkdir()
               target = plan["platform"]
+              trial = plan["pipeline"] == "mbx"
+              if trial and experiment(checkout, target, metadata["sha256"], plan["experiment"]["recipe"]) != plan["experiment"]:
+                  raise ValueError("实验包输入与计划不符")
+              output.mkdir()
               out = output / f"cm-{target}.tar.gz"
               binary = "cm.exe" if target.startswith("windows-") else "cm"
-              with tarfile.open(out, "x:gz") as tar:
+              with archive(out, trial) as tar:
                   for name, path in [(binary, host), *((v, checkout / v) for v in DOCUMENTS)]:
                       if path.is_symlink() or not path.is_file():
                           raise ValueError("打包输入路径不符")
@@ -2053,12 +2273,12 @@ jobs:
                           tar.addfile(entry, stream)
               with out.open("rb") as stream:
                   package_sha = hashlib.file_digest(stream, "sha256").hexdigest()
-              return dict(
+              report = dict(
                   sha=plan["source"]["sha"],
                   platform=target,
                   trigger="push",
                   line="main",
-                  pipeline="sccache",
+                  pipeline="mbx" if trial else "sccache",
                   request=plan["request"],
                   worker=plan["worker"],
                   dispatch=plan["dispatch"],
@@ -2078,8 +2298,12 @@ jobs:
                       "package": {"status": "passed"},
                   },
               )
+              if trial:
+                  out.unlink()
+                  report.update(experiment=plan["experiment"], mbx={"version":plan["mbx"]["version"]})
+              return report
           import subprocess
-          fixed = json.loads(r'''{"dir":"cm/target/ci-sccache","environment":{"container":null,"host":"x86_64-pc-windows-msvc","runner":"windows-2025","target":"x86_64-pc-windows-msvc"},"generation":"g1","paths":"C:/cmc/registry/index\nC:/cmc/registry/cache\nC:/cmc/git/db\ncm/target-xtask","pipeline":"standard","platform":"windows-x64","repository":"DS-Dev-Org/CM-build-windows-x64","sccache_version":"0.21.0","size":"1536M","source":"DS-Dev-Org/CM"}''')
+          fixed = json.loads(r'''{"dir":"cm/target/ci-sccache","environment":{"container":null,"host":"x86_64-pc-windows-msvc","runner":"windows-2025","target":"x86_64-pc-windows-msvc"},"full":["cli","extensions","model-io"],"generation":"g1","paths":"C:/cmc/registry/index\nC:/cmc/registry/cache\nC:/cmc/git/db\ncm/target-xtask","pipeline":"standard","platform":"windows-x64","recipe":"d53d82436a8cc1abfb2ff5d985da42535873bd8d585f1040449c85e749d62541","repository":"DS-Dev-Org/CM-build-windows-x64","sccache_version":"0.21.0","size":"1536M","source":"DS-Dev-Org/CM"}''')
           env = os.environ
           require(env["GITHUB_ACTOR_ID"] == "367684286" and env["GITHUB_REPOSITORY"] == fixed["repository"]
                   and env["GITHUB_REF"] == "refs/heads/main" and env["GITHUB_RUN_ATTEMPT"] == "1", "delivery")
