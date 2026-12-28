@@ -1,0 +1,43 @@
+name: M1-16 编译与链接核对
+on:
+  push:
+    branches: [validation/m1-16-target-commands]
+permissions:
+  contents: read
+cache-mode: none
+jobs:
+  verify:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: DS-Dev-Org/CM
+          ref: 58ca7d215e3839c68b41c3cff0fb4f6867798328
+          path: cm
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: openai/codex
+          ref: e238de1bcd1053af0d24da373a37391f5dd4df63
+          path: reference
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /codex-rs/Cargo.toml
+            /codex-rs/.cargo/config.toml
+            /codex-rs/rust-toolchain.toml
+            /.github/workflows/rust-release*.yml
+            /.github/scripts/install-musl-build-tools.sh
+      - name: 实际编译并过滤命令
+        shell: bash
+        working-directory: cm
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --target x86_64-pc-windows-msvc
+          python -I -B xtask/src/ci/target_command.py ../reference x86_64-pc-windows-msvc
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: target-command-windows-x64
+          path: cm/target-command.json
+          if-no-files-found: error
+          retention-days: 14
