@@ -13,7 +13,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           repository: DS-Dev-Org/CM
-          ref: 1f365ea93eb37316c2937d48d62ffb1f7fbf77f4
+          ref: d325b06ebdfd300a053669e00690220491ddd44d
           persist-credentials: false
       - name: 准备锁定工具链
         run: rustup toolchain install 1.99.1 --profile minimal
