@@ -1,7 +1,7 @@
-name: M1-13 Windows x64 核对 xtask 暂存及全量程序
+name: M1-13 Windows x64 核对作者依赖副本与完整阶段
 on:
   push:
-    branches: [validation/m1-13-win-tick-audit-five]
+    branches: [validation/m1-13-win-author-review]
 cache-mode: none
 permissions:
   contents: read
@@ -24,10 +24,11 @@ jobs:
         working-directory: cm
         run: |
           test "$(git rev-parse HEAD)" = 271b476b9fd194f3cf88adf6024bb7ce9abd0c80
-          git fetch --depth=2 --no-tags origin 44416c4bd7513d9fc2f9a6621ef50261a5531aa1
-          test "$(git rev-parse FETCH_HEAD~1)" = e213e12652c339181afd3ebf0d27fdca9aa4a3a3
+          git fetch --depth=2 --no-tags origin e8ee65f765c31723e39e02aa38b1b8348576d8cd
+          test "$(git rev-parse FETCH_HEAD~1)" = 44416c4bd7513d9fc2f9a6621ef50261a5531aa1
           test "$(git diff --name-only FETCH_HEAD~1 FETCH_HEAD)" = .cargo/config.toml
-          git show FETCH_HEAD~1:.cargo/config.toml | sed 's/target-xtask --"$/target-xtask --config profile.dev.package.sha2.opt-level=3 --"/' > "$RUNNER_TEMP/expected"
+          git show FETCH_HEAD~1:.cargo/config.toml > "$RUNNER_TEMP/expected"
+          printf '%s\n' '' '[env]' 'CM_CI_AUTHOR_DEPS = "pilot"' >> "$RUNNER_TEMP/expected"
           git show FETCH_HEAD:.cargo/config.toml | cmp "$RUNNER_TEMP/expected" -
       - name: 用主仓锁定的 serde_json 核对原始报告读写
         working-directory: cm

@@ -17,17 +17,13 @@ from review import require
 from timeline import intervals, job_times, timestamp
 
 MAIN = "271b476b9fd194f3cf88adf6024bb7ce9abd0c80"
-BASE = "e213e12652c339181afd3ebf0d27fdca9aa4a3a3"
-CANDIDATE = "44416c4bd7513d9fc2f9a6621ef50261a5531aa1"
+BASE = "44416c4bd7513d9fc2f9a6621ef50261a5531aa1"
+CANDIDATE = "e8ee65f765c31723e39e02aa38b1b8348576d8cd"
 WORKER = "fe38dfc2a30806de43330140025f9727d7510988"
 REPO = "DS-Dev-Org/CM-build-windows-x64"
 URL = f"repos/{REPO}/actions"
 PAIRS = [
-    [[{"id":53157939928,"created_at":"2027-01-01T15:20:56Z","jobs":[[164611702970,"2027-01-01T15:20:59Z","2027-01-01T15:21:35Z"],[164611932719,"2027-01-01T15:21:37Z","2027-01-01T15:22:13Z"]],"dispatch":[18409735350,"sha256:6e19c892c254c8b0db69c83be8a490841eebbca7484c664038d6075058318bec"]},53158085930],[{"id":53157954565,"created_at":"2027-01-01T15:21:04Z","jobs":[[164611749200,"2027-01-01T15:21:07Z","2027-01-01T15:21:36Z"],[164611938050,"2027-01-01T15:21:38Z","2027-01-01T15:22:08Z"]],"dispatch":[18409176428,"sha256:a9dbe08e6d74ef579cb8fa2f35794cf5c0c6fe53c0aff17599e694c38631bad7"]},53158074787]],
-    [[{"id":53157980630,"created_at":"2027-01-01T15:21:17Z","jobs":[[164611832141,"2027-01-01T15:21:20Z","2027-01-01T15:21:55Z"],[164612059318,"2027-01-01T15:21:57Z","2027-01-01T15:22:36Z"]],"dispatch":[18409136831,"sha256:972be5f9e29af89cd5a927db6538d49d6c790feb28f9571eb18c1dff7bd851ba"]},53158130636],[{"id":53157980998,"created_at":"2027-01-01T15:21:17Z","jobs":[[164611832345,"2027-01-01T15:21:21Z","2027-01-01T15:21:54Z"],[164612050346,"2027-01-01T15:21:56Z","2027-01-01T15:22:28Z"]],"dispatch":[18408298792,"sha256:d12da680a9b1d4ebb434d8b78c7c70ee934c5c4c0300d731bd8a024412a83ca6"]},53158115862]],
-    [[{"id":53158029505,"created_at":"2027-01-01T15:21:42Z","jobs":[[164611985474,"2027-01-01T15:21:56Z","2027-01-01T15:22:27Z"],[164612257700,"2027-01-01T15:22:29Z","2027-01-01T15:23:06Z"]],"dispatch":[18408548298,"sha256:816219eb4582fb90b3ab1a94cab36873488a4fbb16c3e9724ddbce1c009d810d"]},53158192453],[{"id":53158030618,"created_at":"2027-01-01T15:21:43Z","jobs":[[164611988456,"2027-01-01T15:21:46Z","2027-01-01T15:22:20Z"],[164612211862,"2027-01-01T15:22:21Z","2027-01-01T15:22:49Z"]],"dispatch":[18408928913,"sha256:447d7bf9eb80111ffac7ace1ef85afc078568618f220fcc67dc13d9e22860a9a"]},53158158314]],
-    [[{"id":53158040765,"created_at":"2027-01-01T15:21:48Z","jobs":[[164612021567,"2027-01-01T15:22:03Z","2027-01-01T15:22:34Z"],[164612301982,"2027-01-01T15:22:36Z","2027-01-01T15:23:11Z"]],"dispatch":[18409101952,"sha256:5bf76e036ea96fabdc780208e5c1dc0f07fe6733c5208c0f528678617dc6b874"]},53158201489],[{"id":53158041574,"created_at":"2027-01-01T15:21:49Z","jobs":[[164612023906,"2027-01-01T15:22:00Z","2027-01-01T15:22:30Z"],[164612280784,"2027-01-01T15:22:33Z","2027-01-01T15:23:13Z"]],"dispatch":[18409690188,"sha256:e1d7c494de49d97ea4c65a3006b20b4807ec9c6ccf3f17ea302db3f4f4caf0f0"]},53158207528]],
-    [[{"id":53158053104,"created_at":"2027-01-01T15:21:54Z","jobs":[[164612059857,"2027-01-01T15:21:57Z","2027-01-01T15:22:22Z"],[164612225080,"2027-01-01T15:22:23Z","2027-01-01T15:23:03Z"]],"dispatch":[18408682667,"sha256:7a8170d21fb3d05dbd9d466e083f91ae7d2d39e22747c31673fd04459f6f5a21"]},53158184118],[{"id":53158070771,"created_at":"2027-01-01T15:22:03Z","jobs":[[164612115816,"2027-01-01T15:22:06Z","2027-01-01T15:22:29Z"],[164612272956,"2027-01-01T15:22:31Z","2027-01-01T15:23:03Z"]],"dispatch":[18409551213,"sha256:a8313550805cf65496ab46613d41c7665b3687c7a6f021d3cc0b4207c214d528"]},53158185708]],
+    [[{"id":53173603751,"created_at":"2027-01-01T17:30:44Z","jobs":[[164661066913,"2027-01-01T17:31:03Z","2027-01-01T17:31:33Z"],[164661382531,"2027-01-01T17:31:35Z","2027-01-01T17:32:12Z"]],"dispatch":[18415031818,"sha256:d188d1ac298a41fb950d63f79e292eb1959d5e1cfd6296a3431bed052787d8e1"]},53173784696],[{"id":53173604214,"created_at":"2027-01-01T17:30:44Z","jobs":[[164661067262,"2027-01-01T17:30:47Z","2027-01-01T17:31:16Z"],[164661270442,"2027-01-01T17:31:18Z","2027-01-01T17:31:58Z"]],"dispatch":[18415073790,"sha256:d3ebdd5fc39d7180c929a1aa6ea6f0fe20f7fa1bb86df3aa8dc8cdfdd3bc6569"]},53173753390]],
 ]
 
 
@@ -181,6 +177,25 @@ def sample(item, sha):
     cases = {name:ms for _, name, _, ms in test["cases_ms"] if name in selected}
     require(selected == cases.keys(), "互斥与清理相关用例")
     require(all(state == "selected" for _,name,state in test["selection"] if name in selected), "相关用例实际执行")
+    expected = {"new_test_pack_update_and_rejections", "template_without_nextest"}
+    author_cases = {n:[t,ms] for k,n,t,ms in test["cases_ms"] if k == "cargo-cm::author" and n in expected}
+    require(author_cases.keys() == expected and all(ms > 0 for t,ms in author_cases.values()), "作者用例")
+    overlap = max(0, min(t+ms for t,ms in author_cases.values()) - max(t for t,ms in author_cases.values()))
+    author = test["author_dependencies"]
+    require(author["status"] == ("prepared" if sha == CANDIDATE else "not-piloted"), "作者依赖模式")
+    if author["status"] == "prepared":
+        require(author["units"] > 0 and author["bytes"] > 0 and author["copied_bytes"] == 2 * author["bytes"]
+                and all(author[k] > 0 for k in ("generated_seconds", "compile_seconds", "copy_verify_seconds", "verify_seconds")), "作者依赖复制及核对")
+    commands = {}
+    for kind in ("cargo", "nextest"):
+        commands[kind] = [(c["action"], c["success"]) for c in test["trace"]["commands"][kind]]
+        require([ok for action,ok in commands[kind] if action == "test"] == [True,False]
+                and ("new",True) in commands[kind] and ("pack",True) in commands[kind], "作者命令")
+    if overlap <= 0:
+        issues.append("author-overlap")
+    prep = sum(author.get(k, 0) for k in ("generated_seconds","compile_seconds","copy_verify_seconds","verify_seconds"))
+    author_cost = prep + (sum(ms for t,ms in author_cases.values()) - overlap) / 1000
+    require(author_cost <= measures["test"]/1e6 + 0.005, "作者耗时与测试区间")
     worker = timing["jobs"][0]
     trigger = timestamp(controller["created_at"])
     end = worker["end"]
@@ -200,11 +215,13 @@ def sample(item, sha):
                    requests=row["compilation"]["workspace"], compiles=raw["compile_counts"],
                    selection=test["counts"], execution=test["effective"], host_sha=files["host"],
                    kernel=raw["environments"]["worker"]["audit"]["release"],
+                   author_cases=author_cases, author_overlap_ms=overlap, author_cost_s=author_cost,
+                   author=author, author_calls=commands, preparation_s=prep,
                    clocks=clocks, cases_ms=cases, peaks=test["peaks"], files=files, transfers=transfers, measures_us=measures, steps_s=times,
                    restore=raw["restore"], caches=row["caches"])
     return dict(entry="worker", platform="windows-x64", pipeline="standard", scenario="warm", mode="rebuild",
-                experiment="xtask.dev.sha2.opt-level=3", source=BASE, revision=sha, baseline=MAIN,
-                assertions=digest(inputs), selection=inputs["selection"], case_inventory=digest(test["selection"]),
+                experiment="CM_CI_AUTHOR_DEPS=pilot", source=BASE, revision=sha, baseline=MAIN,
+                assertions=digest([inputs,commands]), selection=inputs["selection"], case_inventory=digest(test["selection"]),
                 resources=["windows-2025",4,*image], toolchain=digest(raw["environments"]["worker"]["tools"]),
                 artifacts=digest(files), cache=digest(raw["restore"]), result=digest(test["counts"]),
                 executed=row["executed"], status=run["conclusion"], issues=issues, origin=f"{REPO}/{run_id}/1/{job['id']}",
