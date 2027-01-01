@@ -1,0 +1,56 @@
+name: M1-13 Windows x64 核对 xtask 暂存及全量程序
+on:
+  push:
+    branches: [validation/m1-13-win-tick-audit]
+cache-mode: none
+permissions:
+  contents: read
+  actions: read
+jobs:
+  review:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: DS-Dev-Org/CM
+          ref: 271b476b9fd194f3cf88adf6024bb7ce9abd0c80
+          path: cm
+          persist-credentials: false
+      - name: 核对固定主仓计算工具和两侧源码
+        working-directory: cm
+        run: |
+          test "$(git rev-parse HEAD)" = 271b476b9fd194f3cf88adf6024bb7ce9abd0c80
+          git fetch --depth=2 --no-tags origin 44416c4bd7513d9fc2f9a6621ef50261a5531aa1
+          test "$(git rev-parse FETCH_HEAD~1)" = e213e12652c339181afd3ebf0d27fdca9aa4a3a3
+          test "$(git diff --name-only FETCH_HEAD~1 FETCH_HEAD)" = .cargo/config.toml
+          git show FETCH_HEAD~1:.cargo/config.toml | sed 's/target-xtask --"$/target-xtask --config profile.dev.package.sha2.opt-level=3 --"/' > "$RUNNER_TEMP/expected"
+          git show FETCH_HEAD:.cargo/config.toml | cmp "$RUNNER_TEMP/expected" -
+      - name: 用主仓锁定的 serde_json 核对原始报告读写
+        working-directory: cm
+        run: |
+          sh xtask/src/ci/jobs.sh
+          mkdir -p xtask/src/bin
+          cat > xtask/src/bin/report_roundtrip.rs <<'RS'
+          use std::io::{self, Read};
+          fn main() {
+              let mut data = Vec::new();
+              io::stdin().read_to_end(&mut data).unwrap();
+              let row: serde_json::Value = serde_json::from_slice(&data).unwrap();
+              serde_json::to_writer_pretty(io::stdout(), &row).unwrap();
+          }
+          RS
+          sh xtask/src/ci/jobs.sh -- cargo build --locked -p xtask --bin report_roundtrip
+      - name: 比对作业、缓存、程序身份和实跑开销
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B windows_review.py
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: m1-13-worker-review
+          path: worker-pairs.json
+          if-no-files-found: error
+          retention-days: 14
