@@ -1,7 +1,7 @@
 name: M1-13 Windows x64 核对作者依赖副本与完整阶段
 on:
   push:
-    branches: [validation/m1-13-win-author-review]
+    branches: [validation/m1-13-win-author-review-five]
 cache-mode: none
 permissions:
   contents: read
